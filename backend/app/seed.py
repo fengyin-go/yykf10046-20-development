@@ -665,3 +665,12 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '负责人': '超时提醒样例3',
   '附注': '超时提醒样例3'}]
 }
+
+# 预测采样凭单验收场景：向既有模块追加同文两案/v2/v3 行，并登记新模块。
+from app.scenario_data import scenario_module_rows  # noqa: E402
+
+for _scenario_module, _scenario_rows in scenario_module_rows().items():
+    if _scenario_module in SEED_ROWS:
+        SEED_ROWS[_scenario_module].extend(_scenario_rows)
+    else:
+        SEED_ROWS[_scenario_module] = _scenario_rows

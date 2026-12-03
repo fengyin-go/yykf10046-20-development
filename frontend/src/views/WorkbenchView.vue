@@ -51,6 +51,24 @@
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
+              v-if="meta.key === 'prediction'"
+              class="link voucher-entry"
+              type="button"
+              :data-testid="`voucher-entry-${row.id}`"
+              @click="openVoucher(row)"
+            >
+              采样凭单
+            </button>
+            <button
+              v-if="meta.key === 'annotation'"
+              class="link revise-entry"
+              type="button"
+              :data-testid="`revise-label-${row.id}`"
+              @click="openRevise(row)"
+            >
+              更正标签
+            </button>
+            <button
               v-for="action in meta.actions"
               :key="action"
               class="link"
@@ -86,6 +104,9 @@
       </form>
     </div>
 
+    <VoucherPanel v-if="voucherPrediction" :prediction="voucherPrediction" @close="voucherPrediction = null" />
+    <ReviseLabelModal v-if="reviseTarget" :entry="reviseTarget" @close="reviseTarget = null" @saved="reload" />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -103,6 +124,8 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import VoucherPanel from '@/components/VoucherPanel.vue'
+import ReviseLabelModal from '@/components/ReviseLabelModal.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -115,6 +138,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const voucherPrediction = ref<EntryRow | null>(null)
+const reviseTarget = ref<EntryRow | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -148,6 +173,16 @@ function openCreate() {
   createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
+}
+
+function openVoucher(row: EntryRow) {
+  errorMessage.value = ''
+  voucherPrediction.value = row
+}
+
+function openRevise(row: EntryRow) {
+  errorMessage.value = ''
+  reviseTarget.value = row
 }
 
 async function submitCreate() {

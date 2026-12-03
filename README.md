@@ -10,15 +10,21 @@
 ```text
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
-│   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
-│   ├── src/api/              统一请求封装
-│   └── vite.config.ts        dev server 配置（open: false）
+│   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台（预测页含采样凭单入口、标注页含更正标签）
+│   ├── src/views/VoucherView.vue         预测采样凭单查询页（案例编号/模型版本过滤）
+│   ├── src/views/MemberDetailView.vue    原标签详情页（身份/版本/证据链/纠错）
+│   ├── src/components/VoucherPanel.vue   预测行打开的凭单面板
+│   ├── src/components/MemberDetailContent.vue  成员详情、回执控制与纠错表单
+│   ├── src/data/modules.ts              23个业务模块配置
+│   ├── src/api/                         统一请求封装（含 voucher.ts 凭单接口）
+│   └── vite.config.ts                   dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
-│   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
-│   ├── app/services/<key>.py    每个模块独立领域逻辑
-│   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   ├── app/routers/resource.py  通用查询/导出/登记/动作/更新接口
+│   ├── app/routers/voucher.py   预测采样凭单专用接口
+│   ├── app/services/<key>.py    每个模块独立领域逻辑（voucher/check_queue/training_member）
+│   ├── app/scenario_data.py     同文两案/v2/v3 验收场景固定数据
+│   ├── app/store.py          内存+SQLite JSON 仓库与多模块事务
+│   └── app/seed.py           示例数据与场景播种
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -70,6 +76,61 @@ npm run dev
 | 对比视图 | `comparison` | 对比视图 | 对比名称、版本A、版本B |
 | 标签建议 | `tag` | 标签建议 | 案例编号、建议标签、关联案例 |
 | 超时提醒 | `overdue` | 超时提醒 | 案例编号、超时时长、提醒次数 |
+| 预测采样凭单 | `voucher` | 采样凭单 | 凭单编号、预测编号、模型版本、实际训练成员快照 |
+| 训练成员 | `training_member` | 训练成员台账 | member_key、模型版本、案例编号、标签身份/版本、回执状态 |
+| 待核队列 | `check_queue` | 待核记录 | 待核编号、成员身份、申请正确类别、待核状态 |
+
+## 预测采样凭单：按模型训练成员定位原标注
+
+预测结果页每行新增「采样凭单」入口（`data-testid="voucher-entry-{预测id}"`）。
+凭单把一笔预测锚定到**产生它的模型版本**，列出该版本训练时实际读入的标注成员，
+并固化训练时点的标签值快照；现用标签之后被修订，凭单仍可查旧模型的真实训练成员。
+
+### 两个身份分开识别
+
+- **案例身份**：案例编号 + 收集渠道（同一段文本在甲渠道 `CASE-JIA-0001`、
+  乙渠道 `CASE-YI-0001` 各有一案，编号不同即不同案例）。
+- **标签身份**：标签身份（如 `LBL-JIA-001`）+ 标签版本（`v1` 旧值 / `v2` 更正值）。
+  同一案例的标签被更正后身份不变、版本追加；v2 凭单快照停在旧版本，v3 凭单使用新版本。
+
+### 证明与纠错规则
+
+- 成员「已领取」不等于「实际读到」：必须有结案回执送达（`回执状态=已送达`、
+  `读入证明=true`）才构成凭单实际证明。
+- 对回执未达的成员发起纠错：不生成正式纠错，只在**待核队列**保留入口
+  （响应 `ok=false, stage="待核"`，并创建 `check_queue` 记录）。
+- 迟到回执送达并「核对采用」后，待核记录可「核对办理」转为 `feedback` 正式纠错；
+  对已证明成员直接发起纠错则立即生成反馈。纠错记录绑定
+  `成员身份 / 标签身份 / 目标标签版本 / 被纠正标签值 / 模型版本`，
+  v2 与 v3 各自只能办理自己凭单证明的成员；同文但未入训的乙案在任何凭单中都查无成员，
+  以乙案编号或虚构成员键发起纠错一律拒绝。
+
+### 主要接口（除通用资源路由外）
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /api/voucher/by-prediction/{预测id或编号}` | 从预测打开凭单（预测页入口） |
+| `GET /api/prediction/{pred_ref}/voucher` | 同上的预测资源别名 |
+| `POST /api/voucher/issue` | 为预测出具凭单（幂等，已存在则直接返回） |
+| `GET /api/voucher/members?案例编号=&模型版本=&凭单编号=&核验状态=` | 按凭单查询实际成员（中英文参数名均支持） |
+| `GET /api/voucher/{voucher_id}/members` | 单个凭单的成员 |
+| `GET /api/voucher/member/{member_key}` | 原标签详情聚合（案例、标注、标签版本历史、待核/纠错记录、证据链） |
+| `POST /api/voucher/member/{member_key}/actions` | 成员动作：`领取成员`/`暂停回包`/`恢复回包`/`送达回执`/`核对采用`/`发起纠错`/`办理待核`，body 为 `{action, values:{正确类别,...}}` |
+| `POST /api/check_queue/{id}/actions` | 待核队列动作：`核对办理`/`标记可办理`/`驳回待核` |
+| `POST /api/annotation/{id}/actions` `{"action":"更正标签","values":{"新标签":...}}` | 管理员更正现用标签，追加标签版本历史 |
+| `PUT/PATCH /api/{module}/{id}` | 通用字段更新 |
+| `POST /api/voucher/scenario/reset` | 把内置验收场景恢复到初始状态 |
+
+### 内置验收场景（全新数据库自动播种）
+
+同文文本「小区路灯连续不亮…」：甲渠道案 `CASE-JIA-0001`（标签身份 `LBL-JIA-001`，
+初始旧标签 `投诉建议`=v1），乙渠道案 `CASE-YI-0001` 独立成案但**从未入训**。
+模型 `v2`（`MODEL-V2`）的预测 `PRED-V2-JIA-001`（预测 id 101）对应凭单
+`VOUCH-V2-0001`，唯一成员 `VM-V2-JIA-LBL001` 为甲案旧标签 v1，初始状态
+「已领取 / 回执发送中断 / 待核」；模型 `v3`（`MODEL-V3`）用更正后标签
+`设施报修`=v2 训练，预测 `PRED-V3-JIA-001`（id 102）对应凭单 `VOUCH-V3-0001`，
+成员 `VM-V3-JIA-LBL002` 回执已达、已证明。前端另有 `/voucher` 凭单查询页与
+`/voucher/member/:memberKey` 原标签详情页，导航含「训练成员」「采样凭单」「待核队列」。
 
 ## 约定
 

@@ -29,3 +29,29 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class VoucherIssuePayload(BaseModel):
+    预测id: int | None = None
+    预测编号: str | None = None
+    模型版本: str | None = None
+    remark: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemberActionPayload(BaseModel):
+    action: str
+    remark: str | None = None
+    operator: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class LabelRevisePayload(BaseModel):
+    新标签值: str | None = None
+    新标签: str | None = None
+    标签类别: str | None = None
+    正确类别: str | None = None
+    原因: str | None = None
+    操作人: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
